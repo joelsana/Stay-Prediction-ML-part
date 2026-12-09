@@ -1,0 +1,305 @@
+Avec un dataset qui contient un champ texte de nom "review" que je veux utiliser pour du deep learning pour en faire ressortir les 5 thèmes principaux qui reviennent le plus souvent dans des avis clients, comment faire du fine tuning sur un modèle par exemple "nlptown/bert-base-multilingual-uncased-sentiment" ?
+
+Point important : le fine-tuning suppose des labels
+
+Fine-tuner nlptown/bert-base-multilingual-uncased-sentiment demande des exemples étiquetés (avis → thème). Or vous n'avez qu'un champ review, sans thèmes. Ce modèle prédit en plus une note de 1 à 5 étoiles (sentiment) : ses représentations sont orientées « positif/négatif », pas « thème ».
+
+Pour découvrir les 5 thèmes principaux, le plus efficace est donc une approche non supervisée. Le fine-tuning n'intervient qu'ensuite, si vous voulez un classifieur de thèmes.
+
+Étape 1 : découvrir les thèmes (embeddings + clustering)
+python
+pip install sentence-transformers bertopic umap-learn hdbscan scikit-learn
+python
+import pandas as pd
+from sentence_transformers import SentenceTransformer
+from bertopic import BERTopic
+from sklearn.cluster import KMeans
+
+df = pd.read_csv("data.csv")
+docs = df["review"].dropna().astype(str).tolist()
+
+# Modèle multilingue adapté au sens (pas au sentiment)
+embedder = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+embeddings = embedder.encode(docs, show_progress_bar=True)
+
+# Forcer exactement 5 clusters avec KMeans
+topic_model = BERTopic(
+    embedding_model=embedder,
+    hdbscan_model=KMeans(n_clusters=5, random_state=42),
+    language="multilingual",
+)
+topics, _ = topic_model.fit_transform(docs, embeddings)
+
+print(topic_model.get_topic_info())   # mots-clés par thème + effectifs
+df_topics = pd.DataFrame({"review": docs, "topic": topics})
+
+Alternative sans fixer 5 d'avance : laissez HDBSCAN trouver les thèmes, puis topic_model.reduce_topics(docs, nr_topics=5).
+
+Lisez ensuite 20 à 30 avis par cluster et donnez un nom à chaque thème (livraison, prix, qualité produit, service client, etc.). C'est l'étape qui donne du sens aux résultats.
+
+Étape 2 (optionnelle) : fine-tuner un classifieur de thèmes
+
+Une fois vos 5 thèmes nommés et vérifiés, vous avez des labels. Vous pouvez alors fine-tuner le modèle pour classer automatiquement de nouveaux avis :
+
+python
+from datasets import Dataset
+from transformers import (AutoTokenizer, AutoModelForSequenceClassification,
+                          TrainingArguments, Trainer)
+import numpy as np, evaluate
+
+model_name = "nlptown/bert-base-multilingual-uncased-sentiment"
+tok = AutoTokenizer.from_pretrained(model_name)
+
+# df_topics["topic"] doit contenir des entiers 0..4 (vérifiés manuellement)
+ds = Dataset.from_pandas(df_topics.rename(columns={"review": "text", "topic": "label"}))
+ds = ds.map(lambda b: tok(b["text"], truncation=True, max_length=128), batched=True)
+ds = ds.train_test_split(test_size=0.2, seed=42)
+
+# On remplace la tête de 5 étoiles par une tête de 5 thèmes
+model = AutoModelForSequenceClassification.from_pretrained(
+    model_name, num_labels=5, ignore_mismatched_sizes=True
+)
+
+acc = evaluate.load("accuracy")
+def metrics(p):
+    return acc.compute(predictions=np.argmax(p.predictions, axis=1), references=p.label_ids)
+
+args = TrainingArguments(
+    output_dir="theme-clf",
+    learning_rate=2e-5,
+    per_device_train_batch_size=16,
+    num_train_epochs=3,
+    eval_strategy="epoch",
+    save_strategy="epoch",
+    load_best_model_at_end=True,
+)
+
+trainer = Trainer(model=model, args=args, train_dataset=ds["train"],
+                  eval_dataset=ds["test"], tokenizer=tok,
+                  compute_metrics=metrics)
+trainer.train()
+
+Pour obtenir les 5 thèmes les plus fréquents, il suffit ensuite de prédire sur tout le dataset et de compter les occurrences de chaque classe.
+
+Conseils
+Attention à la circularité : si les labels viennent du clustering, le classifieur apprend surtout à reproduire le clustering. Il n'améliore pas la découverte des thèmes, il l'industrialise. Corrigez les labels à la main sur un échantillon pour une vraie valeur ajoutée.
+Sentiment en complément : vous pouvez garder le modèle nlptown tel quel (sans fine-tuning) pour calculer la note de sentiment par avis, puis croiser avec les thèmes (« la livraison revient souvent et est mal notée »).
+Autres modèles : intfloat/multilingual-e5-base ou camembert-base (si vos avis sont uniquement en français) donnent de bons embeddings.
+Alternative sans entraînement : le zero-shot (MoritzLaurer/mDeBERTa-v3-base-mnli-xnli) permet de classer dans des thèmes que vous définissez vous-même, sans aucun label.
+
+Si vous me dites la langue de vos avis, leur nombre et leur domaine (e-commerce, restaurants, etc.), je peux affiner le choix du modèle et les paramètres.
+
+la langue des avis est l'anglais, 500000 avis, dans le domaine de l'hotellerie
+
+Recommandations adaptées à votre cas
+
+Avec des avis en anglais, 500 000 lignes et le domaine hôtellerie, voici ce que je changerais.
+
+1. Modèles : passer à des modèles anglais
+
+Le modèle nlptown est multilingue et orienté sentiment, donc peu utile ici. Pour les thèmes :
+
+Embeddings : BAAI/bge-small-en-v1.5 (rapide) ou all-mpnet-base-v2 (plus précis, plus lent).
+Sentiment (optionnel) : siebert/sentiment-roberta-large-english ou cardiffnlp/twitter-roberta-base-sentiment-latest, sans fine-tuning.
+Classifieur de thèmes (étape 2) : distilroberta-base ou roberta-base. Ils sont plus rapides et plus précis que BERT multilingue sur de l'anglais.
+2. Découper les avis en phrases
+
+Un avis d'hôtel mélange souvent plusieurs sujets (« Great location, but the room was noisy and breakfast was poor »). Un seul vecteur par avis produit des clusters flous. Découpez en phrases ou en segments, et chaque phrase aura un thème plus net :
+
+python
+import pandas as pd, re
+
+df = pd.read_csv("data.csv", usecols=["review"]).dropna()
+
+def split_sentences(text):
+    parts = re.split(r'(?<=[.!?])\s+|\n+', text)
+    return [p.strip() for p in parts if len(p.split()) >= 4]
+
+sents = df["review"].astype(str).map(split_sentences).explode().dropna()
+sents = sents.drop_duplicates().reset_index(drop=True)
+print(len(sents))  # probablement 2 à 4 millions
+
+Si ça fait trop de volume, travaillez directement sur les avis entiers (max_seq_length=256) ou échantillonnez.
+
+3. Découverte des thèmes à grande échelle
+
+Faire tourner UMAP + HDBSCAN sur des millions de points est lourd. La stratégie la plus sûre : apprendre les thèmes sur un échantillon, puis les appliquer à tout.
+
+python
+import numpy as np
+from sentence_transformers import SentenceTransformer
+from bertopic import BERTopic
+from sklearn.cluster import MiniBatchKMeans
+from sklearn.feature_extraction.text import CountVectorizer
+from umap import UMAP
+
+embedder = SentenceTransformer("BAAI/bge-small-en-v1.5", device="cuda")
+embedder.half()  # fp16 sur GPU
+embedder.max_seq_length = 128
+
+# Embeddings de TOUT le corpus (GPU : quelques minutes à ~30 min ; CPU : plusieurs heures)
+all_docs = sents.tolist()
+emb = embedder.encode(all_docs, batch_size=256, show_progress_bar=True,
+                      normalize_embeddings=True)
+
+# Apprentissage des thèmes sur 100 000 phrases
+rng = np.random.default_rng(42)
+idx = rng.choice(len(all_docs), size=100_000, replace=False)
+sample_docs = [all_docs[i] for i in idx]
+
+topic_model = BERTopic(
+    embedding_model=embedder,
+    umap_model=UMAP(n_neighbors=15, n_components=5, metric="cosine", random_state=42),
+    hdbscan_model=MiniBatchKMeans(n_clusters=15, random_state=42),  # voir note ci-dessous
+    vectorizer_model=CountVectorizer(stop_words="english", ngram_range=(1, 2), min_df=20),
+)
+topic_model.fit(sample_docs, embeddings=emb[idx])
+
+# Appliquer à tout le corpus
+topics, _ = topic_model.transform(all_docs, embeddings=emb)
+out = pd.DataFrame({"text": all_docs, "topic": topics})
+print(topic_model.get_topic_info())
+print(out["topic"].value_counts().head(10))
+
+Note sur le nombre de clusters : en hôtellerie, demander directement 5 clusters force des regroupements artificiels (par exemple « chambre » et « salle de bain » fusionnés avec « propreté »). Mieux vaut partir de 15 à 20 clusters, les nommer, puis fusionner à la main en 5 thèmes, ou utiliser reduce_topics(sample_docs, nr_topics=5).
+
+Vous retrouverez très probablement des thèmes comme :
+
+emplacement / accès aux transports
+personnel / accueil
+propreté
+chambre / literie / salle de bain
+petit-déjeuner / restauration
+rapport qualité-prix
+bruit
+4. Alternative zero-shot, pertinente pour l'hôtellerie
+
+Comme les thèmes d'hôtel sont très standards, vous pouvez définir vos thèmes vous-même et classer sans clustering :
+
+python
+from sentence_transformers import util
+
+themes = {
+    "location": "The hotel location and proximity to transport and attractions",
+    "staff": "The friendliness and helpfulness of the staff and reception",
+    "cleanliness": "The cleanliness of the room and hotel",
+    "room": "The room comfort, bed, bathroom and facilities",
+    "food": "The breakfast, restaurant and food quality",
+    "value": "Value for money and price",
+    "noise": "Noise and sleep quality",
+}
+theme_emb = embedder.encode(list(themes.values()), normalize_embeddings=True)
+scores = emb @ theme_emb.T                      # (n_phrases, n_themes)
+out["theme"] = np.array(list(themes.keys()))[scores.argmax(axis=1)]
+out["score"] = scores.max(axis=1)
+print(out["theme"].value_counts())
+
+Ce n'est pas du « vrai » deep learning supervisé, mais c'est rapide, contrôlable et efficace sur 500k avis.
+
+5. Fine-tuning : quand cela vaut-il le coup ?
+
+Avec ce volume, le fine-tuning devient pertinent pour industrialiser (classer rapidement de nouveaux avis). Le plan :
+
+Obtenir des labels via le clustering ou le zero-shot ci-dessus, en gardant seulement les phrases à score élevé (par exemple score dans le top 30 % de chaque thème).
+Corriger à la main 500 à 1 000 exemples pour constituer un jeu de validation propre.
+Fine-tuner distilroberta-base (num_labels=5) sur 100 000 à 200 000 phrases : 2 à 3 epochs, max_length=64 (les phrases sont courtes), learning_rate=2e-5, fp16=True. Le code de ma réponse précédente s'applique en remplaçant simplement model_name.
+Évaluer sur votre jeu corrigé à la main (et non sur les pseudo-labels) avec accuracy et F1 macro.
+6. Pour aller plus loin
+Croisez thème × sentiment : un thème fréquent n'est pas forcément un problème. Le plus intéressant est « thème fréquent et mal noté ».
+Si vos avis ont une note ou une colonne positif/négatif (comme dans Booking), exploitez-la pour trancher.
+Pour nommer automatiquement les clusters, BERTopic peut s'appuyer sur un LLM (représentations KeyBERTInspired ou OpenAI/modèle local).
+
+Avez-vous un GPU disponible (et lequel) ? Selon la réponse, je peux vous indiquer les tailles de batch et les temps attendus, ou adapter le pipeline pour du CPU uniquement.
+
+j'ai un dataset avec les avis positifs et négatifs séparés, comment les exploiter par rapport aux thèmes ?
+
+Ce que cela change
+
+Vous avez des labels de sentiment gratuits et fiables, au niveau du segment. Plus besoin d'un modèle de sentiment, et c'est plus précis que de noter un avis entier : un avis qui dit « Great location » côté positif et « Noisy room » côté négatif est déjà séparé pour vous.
+
+La logique : un thème par phrase (clustering ou zero-shot) × une polarité par phrase (la colonne d'origine). On obtient pour chaque thème un volume de mentions positives et négatives.
+
+1. Préparer les données
+
+Je suppose des colonnes Positive_Review et Negative_Review (adaptez les noms).
+
+python
+import pandas as pd, re
+
+PLACEHOLDERS = {"no negative", "no positive", "nothing", "none", "n/a", "na", "nil", "-", "."}
+
+def split_sentences(text):
+    parts = re.split(r'(?<=[.!?])\s+|\n+', text)
+    return [p.strip() for p in parts if len(p.split()) >= 2]  # 2 mots : les champs courts type "Great location" comptent
+
+df = pd.read_csv("data.csv")
+df["review_id"] = df.index
+
+frames = []
+for polarity, col in [("positive", "Positive_Review"), ("negative", "Negative_Review")]:
+    s = df[["review_id", col]].dropna()
+    s = s[~s[col].str.strip().str.lower().isin(PLACEHOLDERS)]
+    s["text"] = s[col].astype(str).map(split_sentences)
+    s = s.explode("text").dropna(subset=["text"])
+    s["polarity"] = polarity
+    frames.append(s[["review_id", "text", "polarity"]])
+
+sents = pd.concat(frames, ignore_index=True).drop_duplicates(subset=["text", "polarity"])
+
+Les placeholders (« No Negative », « Nothing ») sont très fréquents dans ce type de dataset et fausseraient tout : filtrez-les absolument.
+
+2. Assigner les thèmes : sur le corpus regroupé
+
+Faites tourner le clustering ou le zero-shot de ma réponse précédente sur toutes les phrases ensemble (positives + négatives). Ainsi, un thème comme « petit-déjeuner » est le même objet des deux côtés et les chiffres sont comparables.
+
+python
+emb = embedder.encode(sents["text"].tolist(), batch_size=256,
+                      normalize_embeddings=True, show_progress_bar=True)
+scores = emb @ theme_emb.T
+sents["theme"] = np.array(list(themes.keys()))[scores.argmax(axis=1)]
+sents["score"] = scores.max(axis=1)
+3. Mesurer chaque thème
+python
+ct = pd.crosstab(sents["theme"], sents["polarity"])
+ct["total"] = ct.sum(axis=1)
+ct["share"] = ct["total"] / ct["total"].sum()          # poids du thème
+ct["neg_rate"] = ct["negative"] / ct["total"]          # part de mentions négatives
+print(ct.sort_values("total", ascending=False))
+
+# Top 5 par polarité
+top_pos = ct["positive"].nlargest(5)
+top_neg = ct["negative"].nlargest(5)
+
+Trois lectures utiles :
+
+Indicateur	Question à laquelle il répond
+Top 5 positif	Qu'est-ce qui fait aimer l'hôtel ?
+Top 5 négatif	Qu'est-ce qui irrite le plus les clients ?
+neg_rate par thème	Quels thèmes sont des points forts (neg_rate bas) ou des points faibles (neg_rate haut) ?
+
+L'analyse la plus actionnable est la matrice priorité : thèmes fréquents (share élevé) et très négatifs (neg_rate élevé) = les chantiers à traiter en premier. Un thème fréquent mais très positif (souvent l'emplacement) est un atout à mettre en avant.
+
+4. Option : clustering séparé par polarité
+
+Un clustering distinct sur les positifs et sur les négatifs révèle des sous-thèmes invisibles en regroupé : dans les négatifs, « bruit », « climatisation », « wifi », « ascenseur lent » ; dans les positifs, « vue », « personnel serviable », « literie confortable ».
+
+Procédure recommandée en deux passes : thèmes globaux regroupés pour la comparaison (étape 2), puis BERTopic séparé sur sents[sents.polarity == "negative"] pour détailler les causes de mécontentement à l'intérieur de chaque thème.
+
+5. Fine-tuning : ce que les polarités permettent
+
+Vous pouvez maintenant entraîner un classifieur thème + polarité (par exemple 5 thèmes × 2 = 10 classes, ou deux têtes de classification) sur des phrases dont :
+
+la polarité est fiable (colonne d'origine),
+le thème vient du zero-shot/clustering, filtré sur score élevé et corrigé à la main sur 500 à 1 000 exemples.
+
+Avantage concret : le modèle pourra analyser de nouveaux avis sans champs séparés (par exemple des avis Google ou TripAdvisor avec un seul texte libre) et en extraire thème et sentiment par phrase.
+
+Pour la polarité seule, un distilroberta-base en 2 classes entraîné sur vos phrases positives/négatives atteint généralement plus de 90 % de précision.
+
+6. Pièges à surveiller
+Bruit d'étiquette : une phrase en champ négatif peut être neutre ou positive (« Nothing to complain about except the price »). Pour fiabiliser, vous pouvez écarter les phrases dont un classifieur de polarité contredit fortement le champ d'origine.
+Biais de format : le formulaire pousse à écrire quelque chose dans chaque champ, donc des commentaires mineurs sont gonflés. Interprétez neg_rate en relatif entre thèmes plutôt qu'en valeur absolue.
+Mentions par avis vs par phrase : un avis très long pèse plus en comptant les phrases. Pour corriger, comptez les avis distincts qui mentionnent un thème (sents.groupby("theme")["review_id"].nunique()).
+Dimension hôtel et temps : si vous avez un identifiant d'hôtel ou une date, recalculez neg_rate par hôtel et par période. C'est souvent là que se trouvent les enseignements (un hôtel dont le thème « bruit » explose, une dégradation du « petit-déjeuner » dans le temps).
+
+Si vous me donnez les noms exacts de vos colonnes (hôtel, date, note globale), je peux écrire l'analyse thème × hôtel × période et le graphique de la matrice priorité.

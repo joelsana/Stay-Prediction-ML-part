@@ -223,3 +223,9 @@ MLOps/legacy/
 !MLOps/**/.dockerignore
 !MLOps/**/app/models/
 !MLOps/**/api/models/
+
+# Autres
+input/
+theme-clf/
+theme-clf-final/
+*.safetensors
