@@ -5,6 +5,6 @@ class TextRequest(BaseModel):
 
 class TextResponse(BaseModel):
     text: str
-    sentiment: str
-    confidence: float
+    theme: str
+    confiance: float
 
