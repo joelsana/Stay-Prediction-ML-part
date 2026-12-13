@@ -1,7 +1,7 @@
 {
-  "best_global_step": 7494,
-  "best_metric": 0.6842923743587201,
-  "best_model_checkpoint": "theme-fth/checkpoint-7494",
+  "best_global_step": 11241,
+  "best_metric": 0.6361848838706011,
+  "best_model_checkpoint": "theme-fth/checkpoint-11241",
   "epoch": 4.0,
   "eval_steps": 500,
   "global_step": 14988,
@@ -60,12 +60,12 @@
     },
     {
       "epoch": 1.0,
-      "eval_accuracy": 0.6466666666666666,
-      "eval_f1": 0.670199882575549,
-      "eval_loss": 1.0447828769683838,
-      "eval_runtime": 1.7825,
-      "eval_samples_per_second": 336.597,
-      "eval_steps_per_second": 42.075,
+      "eval_accuracy": 0.6042,
+      "eval_f1": 0.6239195647667897,
+      "eval_loss": 1.1079477071762085,
+      "eval_runtime": 30.1188,
+      "eval_samples_per_second": 332.019,
+      "eval_steps_per_second": 41.502,
       "step": 3747
     },
     {
@@ -119,12 +119,12 @@
     },
     {
       "epoch": 2.0,
-      "eval_accuracy": 0.6533333333333333,
-      "eval_f1": 0.6842923743587201,
-      "eval_loss": 1.0392894744873047,
-      "eval_runtime": 1.7476,
-      "eval_samples_per_second": 343.336,
-      "eval_steps_per_second": 42.917,
+      "eval_accuracy": 0.625,
+      "eval_f1": 0.6278929030361865,
+      "eval_loss": 1.0841467380523682,
+      "eval_runtime": 30.1331,
+      "eval_samples_per_second": 331.861,
+      "eval_steps_per_second": 41.483,
       "step": 7494
     },
     {
@@ -185,12 +185,12 @@
     },
     {
       "epoch": 3.0,
-      "eval_accuracy": 0.6516666666666666,
-      "eval_f1": 0.6809309457819713,
-      "eval_loss": 1.0108929872512817,
-      "eval_runtime": 1.738,
-      "eval_samples_per_second": 345.218,
-      "eval_steps_per_second": 43.152,
+      "eval_accuracy": 0.6242,
+      "eval_f1": 0.6361848838706011,
+      "eval_loss": 1.0557129383087158,
+      "eval_runtime": 30.4507,
+      "eval_samples_per_second": 328.4,
+      "eval_steps_per_second": 41.05,
       "step": 11241
     },
     {
@@ -244,12 +244,12 @@
     },
     {
       "epoch": 4.0,
-      "eval_accuracy": 0.6216666666666667,
-      "eval_f1": 0.6504907452380486,
-      "eval_loss": 1.0862404108047485,
-      "eval_runtime": 1.7324,
-      "eval_samples_per_second": 346.347,
-      "eval_steps_per_second": 43.293,
+      "eval_accuracy": 0.5962,
+      "eval_f1": 0.6140333797624019,
+      "eval_loss": 1.1544092893600464,
+      "eval_runtime": 29.4003,
+      "eval_samples_per_second": 340.132,
+      "eval_steps_per_second": 42.517,
       "step": 14988
     }
   ],

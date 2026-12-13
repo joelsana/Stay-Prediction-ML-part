@@ -1,6 +1,6 @@
 {
   "best_global_step": 3747,
-  "best_metric": 0.670199882575549,
+  "best_metric": 0.6239195647667897,
   "best_model_checkpoint": "theme-fth/checkpoint-3747",
   "epoch": 1.0,
   "eval_steps": 500,
@@ -60,12 +60,12 @@
     },
     {
       "epoch": 1.0,
-      "eval_accuracy": 0.6466666666666666,
-      "eval_f1": 0.670199882575549,
-      "eval_loss": 1.0447828769683838,
-      "eval_runtime": 1.7825,
-      "eval_samples_per_second": 336.597,
-      "eval_steps_per_second": 42.075,
+      "eval_accuracy": 0.6042,
+      "eval_f1": 0.6239195647667897,
+      "eval_loss": 1.1079477071762085,
+      "eval_runtime": 30.1188,
+      "eval_samples_per_second": 332.019,
+      "eval_steps_per_second": 41.502,
       "step": 3747
     }
   ],
